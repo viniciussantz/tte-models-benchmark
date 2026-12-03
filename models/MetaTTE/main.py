@@ -39,7 +39,15 @@ mode = my_config.general_config["mode"]
 tf.keras.backend.set_floatx('float32')
 gpus = tf.config.list_physical_devices(device_type='GPU')
 cpus = tf.config.list_physical_devices(device_type='CPU')
-tf.config.set_visible_devices(devices=[gpus[gpu], cpus[0]])
+if gpus:
+    target_gpu = gpus[gpu] if gpu < len(gpus) else gpus[0]
+    try:
+        tf.config.experimental.set_memory_growth(target_gpu, True)
+    except Exception:
+        pass
+    tf.config.set_visible_devices(devices=[target_gpu, cpus[0]])
+else:
+    tf.config.set_visible_devices(devices=[cpus[0]])
 
 def train_on_batch(x, y):
     with tf.GradientTape() as tape:
@@ -55,10 +63,12 @@ def test_on_batch(x, y):
 
 def train():
     my_config.is_training = True
-    chengdu_initial_loss = 1e9
-    porto_initial_loss = 1e9
+    num_tasks = len(dataloader.train_datasets)
+    best_losses = [1e9] * num_tasks
     print("Loading Weights from checkpoints...")
-    checkpoint.restore(tf.train.latest_checkpoint(checkpoint_dir))
+    latest = tf.train.latest_checkpoint(checkpoint_dirs[0])
+    if latest:
+        checkpoint.restore(latest)
     print("Loading Finished.")
     test_epoch = 0
     for epoch in range(epochs):
@@ -66,25 +76,17 @@ def train():
         print("\nepoch {}/{}".format(epoch + 1, epochs))
         weights_before = our_model.get_weights()
         task_dataset = random.sample(dataloader.train_datasets, 1)[0]
+        task_idx = task_dataset[0]
         pb_i = Progbar(inner_k, stateful_metrics=metrics_names)
         for k in range(inner_k):
             features, labels = task_dataset[1].batch()
-            output, y = None, None
-            if task_dataset[0] == 0:
-                # loss, output, y = train_on_batch(features)
-                loss, output, y = train_on_batch(features, labels)
-            elif task_dataset[0] == 1:
-                # loss, output, y = train_on_batch(features)
-                loss, output, y = train_on_batch(features, labels)
-            else:
-                # TODO you may add more tasks here
-                loss, mae, mape, rmse = -1
-            mae = masked_mae_tf(dataloader.scaler.inverse_transform(y, task_dataset[0], "label"),
-                                dataloader.scaler.inverse_transform(output, task_dataset[0], "label"))
-            mape = masked_mape_tf(dataloader.scaler.inverse_transform(y, task_dataset[0], "label"),
-                                  dataloader.scaler.inverse_transform(output, task_dataset[0], "label"))
-            rmse = masked_rmse_tf(dataloader.scaler.inverse_transform(y, task_dataset[0], "label"),
-                                  dataloader.scaler.inverse_transform(output, task_dataset[0], "label"))
+            loss, output, y = train_on_batch(features, labels)
+            mae = masked_mae_tf(dataloader.scaler.inverse_transform(y, task_idx, "label"),
+                                dataloader.scaler.inverse_transform(output, task_idx, "label"))
+            mape = masked_mape_tf(dataloader.scaler.inverse_transform(y, task_idx, "label"),
+                                  dataloader.scaler.inverse_transform(output, task_idx, "label"))
+            rmse = masked_rmse_tf(dataloader.scaler.inverse_transform(y, task_idx, "label"),
+                                  dataloader.scaler.inverse_transform(output, task_idx, "label"))
             loss_metrics.update_state(loss)
             mae_metrics.update_state(mae)
             mape_metrics.update_state(mape)
@@ -107,11 +109,9 @@ def train():
              for i in range(len(our_model.weights))]
         )
         with train_summary_writer.as_default():
-            tf.summary.scalar(f'{"Chengdu" if task_dataset[0] == 0 else "Porto"} Loss', epoch_loss.numpy(),
-                              step=epoch)
-            tf.summary.scalar(f'{"Chengdu" if task_dataset[0] == 0 else "Porto"} MAE', epoch_mae.numpy(),
-                              step=epoch)
-        print(f'Task {"Chengdu" if task_dataset[0] == 0 else "Porto"}:')
+            tf.summary.scalar(f'Task_{task_idx} Loss', epoch_loss.numpy(), step=epoch)
+            tf.summary.scalar(f'Task_{task_idx} MAE', epoch_mae.numpy(), step=epoch)
+        print(f'Task {task_idx}:')
         print(
             f"EPOCH_MAE:{epoch_mae}, EPOCH_MAPE:{epoch_mape}, EPOCH_RMSE:{epoch_rmse}")
 
@@ -119,124 +119,81 @@ def train():
             test_epoch += 1
             changed_lr = lr_fn(epoch, lr_reduce, lr)
             print('changed_lr:', changed_lr)
-            K.set_value(optimizer.lr, changed_lr)
+            try:
+                K.set_value(optimizer.lr, changed_lr)
+            except Exception:
+                optimizer.learning_rate.assign(changed_lr)
             print('validation begin:')
-            chengdu_loss, porto_loss = test(is_testing=False, epoch=test_epoch)
+            val_losses = test(is_testing=False, epoch=test_epoch)
             print('validation end.')
-            if chengdu_loss < chengdu_initial_loss:
-                checkpoint.save(file_prefix=checkpoint_prefix_chengdu)
-                chengdu_initial_loss = chengdu_loss
-            if porto_loss < porto_initial_loss:
-                checkpoint.save(file_prefix=checkpoint_prefix_porto)
-                porto_initial_loss = porto_loss
+            for tidx, vloss in enumerate(val_losses):
+                if vloss < best_losses[tidx]:
+                    checkpoint.save(file_prefix=checkpoint_prefixes[tidx])
+                    best_losses[tidx] = vloss
+
 
 def test(is_testing=True, epoch=0):
+    test_log_file = None
     if test_file_str != "None":
         print("Testing mode on: " + test_file_str)
         test_filename = test_file_str.replace('\r', '')
+        os.makedirs(f"./experiments/results/{my_config.general_config['prefix']}", exist_ok=True)
         test_log_file = open(f"./experiments/results/{my_config.general_config['prefix']}/{test_filename}.txt", "a+")
     my_config.is_training = False
-    mae_loss = 0.0
-    mape_loss = 0.0
-    rmse_loss = 0.0
-    # TODO This part can be refactored to a more reasonable pattern if more datasets are added
-    # Chengdu Part
-    if is_testing:
-        print("Loading Weights from chengdu checkpoints...")
-        dataset = dataloader.test_datasets[0]
-        checkpoint.restore(tf.train.latest_checkpoint(checkpoint_dir + "_same"))
-        print("Loading Chengdu Finished.")
-    else:
-        dataset = dataloader.val_datasets[0]
-    print("Chengdu Begin:")
-    pb_i = Progbar(dataset[1].batch_num, stateful_metrics=metrics_names)
-    for _ in range(dataset[1].batch_num):
-        x, y = dataset[1].batch()
-        output = test_on_batch(x, y)
-        mae = masked_mae_tf(
-            dataloader.scaler.inverse_transform(y, dataset[0], "label"),
-            dataloader.scaler.inverse_transform(output, dataset[0], "label"),
-        )
-        mape = masked_mape_tf(
-            dataloader.scaler.inverse_transform(y, dataset[0], "label"),
-            dataloader.scaler.inverse_transform(output, dataset[0], "label"))
-        rmse = masked_rmse_tf(
-            dataloader.scaler.inverse_transform(y, dataset[0], "label"),
-            dataloader.scaler.inverse_transform(output, dataset[0], "label"))
-        mae_loss += mae
-        mape_loss += mape
-        rmse_loss += rmse
-        pb_i.add(1, values=[
-            ('MAE', mae), ('MAPE', mape), ('RMSE', rmse)
-        ])
-    chengdu_epoch_mae = mae_loss / dataset[1].batch_num
-    chengdu_epoch_mape = mape_loss / dataset[1].batch_num
-    chengdu_epoch_rmse = rmse_loss / dataset[1].batch_num
-    if test_file_str == "None":
-        with test_summary_writer.as_default():
-            tf.summary.scalar(f'Chengdu Test MAE', chengdu_epoch_mae,
-                              step=epoch)
-            tf.summary.scalar(f'Chengdu Test MAPE', chengdu_epoch_mape,
-                              step=epoch)
-            tf.summary.scalar(f'Chengdu Test RMSE', chengdu_epoch_rmse,
-                              step=epoch)
-    else:
-        test_log_file.write(
-            f"Chengdu: EPOCH_MAE: {chengdu_epoch_mae}, EPOCH_MAPE: {chengdu_epoch_mape}, EPOCH_RMSE: {chengdu_epoch_rmse}\n")
-    print(f"EPOCH_MAE: {chengdu_epoch_mae}, EPOCH_MAPE: {chengdu_epoch_mape}, EPOCH_RMSE: {chengdu_epoch_rmse}")
-    print("Chengdu End.")
-    mae_loss = 0.0
-    mape_loss = 0.0
-    rmse_loss = 0.0
-    # Porto Part
-    if is_testing:
-        print("Loading Weights from porto checkpoints...")
-        dataset = dataloader.test_datasets[1]
-        checkpoint.restore(tf.train.latest_checkpoint(checkpoint_dir + "_same"))
-        print("Loading Chengdu Finished.")
-    else:
-        dataset = dataloader.val_datasets[1]
-    print("Porto Begin:")
-    pb_i = Progbar(dataset[1].batch_num, stateful_metrics=metrics_names)
-    for _ in range(dataset[1].batch_num):
-        x, y = dataset[1].batch()
-        output = test_on_batch(x, y)
-        mae = masked_mae_tf(
-            dataloader.scaler.inverse_transform(y, dataset[0], "label"),
-            dataloader.scaler.inverse_transform(output, dataset[0], "label"),
-        )
-        mape = masked_mape_tf(
-            dataloader.scaler.inverse_transform(y, dataset[0], "label"),
-            dataloader.scaler.inverse_transform(output, dataset[0], "label"))
-        rmse = masked_rmse_tf(
-            dataloader.scaler.inverse_transform(y, dataset[0], "label"),
-            dataloader.scaler.inverse_transform(output, dataset[0], "label"))
-        mae_loss += mae
-        mape_loss += mape
-        rmse_loss += rmse
-        pb_i.add(1, values=[
-            ('MAE', mae), ('MAPE', mape), ('RMSE', rmse)
-        ])
-    porto_epoch_mae = mae_loss / dataset[1].batch_num
-    porto_epoch_mape = mape_loss / dataset[1].batch_num
-    porto_epoch_rmse = rmse_loss / dataset[1].batch_num
-    if test_file_str == "None":
-        with test_summary_writer.as_default():
-            tf.summary.scalar(f'Porto Test MAE', porto_epoch_mae,
-                              step=epoch)
-            tf.summary.scalar(f'Porto Test MAPE', porto_epoch_mape,
-                              step=epoch)
-            tf.summary.scalar(f'Porto Test RMSE', porto_epoch_rmse,
-                              step=epoch)
-    else:
-        test_log_file.write(
-            f"Porto: EPOCH_MAE: {porto_epoch_mae}, EPOCH_MAPE: {porto_epoch_mape}, EPOCH_RMSE: {porto_epoch_rmse}\n")
-    print(f"EPOCH_MAE: {porto_epoch_mae}, EPOCH_MAPE: {porto_epoch_mape}, EPOCH_RMSE: {porto_epoch_rmse}")
-    print("Porto End.")
-    if test_file_str != "None":
+    num_tasks = len(dataloader.test_datasets)
+    results = []
+    for tidx in range(num_tasks):
+        mae_loss = 0.0
+        mape_loss = 0.0
+        rmse_loss = 0.0
+        if is_testing:
+            print(f"Loading Weights from task {tidx} checkpoints...")
+            dataset = dataloader.test_datasets[tidx]
+            latest = tf.train.latest_checkpoint(checkpoint_dirs[tidx])
+            if latest:
+                checkpoint.restore(latest)
+            print(f"Loading task {tidx} Finished.")
+        else:
+            dataset = dataloader.val_datasets[tidx]
+        print(f"Task {tidx} Begin:")
+        pb_i = Progbar(dataset[1].batch_num, stateful_metrics=metrics_names)
+        for _ in range(dataset[1].batch_num):
+            x, y = dataset[1].batch()
+            output = test_on_batch(x, y)
+            mae = masked_mae_tf(
+                dataloader.scaler.inverse_transform(y, dataset[0], "label"),
+                dataloader.scaler.inverse_transform(output, dataset[0], "label"),
+            )
+            mape = masked_mape_tf(
+                dataloader.scaler.inverse_transform(y, dataset[0], "label"),
+                dataloader.scaler.inverse_transform(output, dataset[0], "label"))
+            rmse = masked_rmse_tf(
+                dataloader.scaler.inverse_transform(y, dataset[0], "label"),
+                dataloader.scaler.inverse_transform(output, dataset[0], "label"))
+            mae_loss += mae
+            mape_loss += mape
+            rmse_loss += rmse
+            pb_i.add(1, values=[
+                ('MAE', mae), ('MAPE', mape), ('RMSE', rmse)
+            ])
+        epoch_mae = mae_loss / max(1, dataset[1].batch_num)
+        epoch_mape = mape_loss / max(1, dataset[1].batch_num)
+        epoch_rmse = rmse_loss / max(1, dataset[1].batch_num)
+        if test_file_str == "None":
+            with test_summary_writer.as_default():
+                tf.summary.scalar(f'Task_{tidx} Test MAE', epoch_mae, step=epoch)
+                tf.summary.scalar(f'Task_{tidx} Test MAPE', epoch_mape, step=epoch)
+                tf.summary.scalar(f'Task_{tidx} Test RMSE', epoch_rmse, step=epoch)
+        else:
+            test_log_file.write(
+                f"Task_{tidx}: EPOCH_MAE: {epoch_mae}, EPOCH_MAPE: {epoch_mape}, EPOCH_RMSE: {epoch_rmse}\n")
+        print(f"EPOCH_MAE: {epoch_mae}, EPOCH_MAPE: {epoch_mape}, EPOCH_RMSE: {epoch_rmse}")
+        print(f"Task {tidx} End.")
+        results.append(epoch_mae)
+    if test_log_file is not None:
         print("Testing mode end")
         test_log_file.close()
-    return chengdu_epoch_mae, porto_epoch_mae
+    return results
 
 
 if __name__ == '__main__':
@@ -272,10 +229,11 @@ if __name__ == '__main__':
     mape_metrics = tf.keras.metrics.Mean()
     rmse_metrics = tf.keras.metrics.Mean()
     checkpoint_dir = f'./checkpoints_{my_config.general_config["prefix"]}'
-    if not os.path.exists(checkpoint_dir + "_same"):
-        os.mkdir(checkpoint_dir + "_same")
-    checkpoint_prefix_chengdu = os.path.join(checkpoint_dir + "_same", my_config.general_config["prefix"])
-    checkpoint_prefix_porto = os.path.join(checkpoint_dir + "_same", my_config.general_config["prefix"])
+    num_tasks = len(dataloader.train_datasets)
+    checkpoint_dirs = [f'{checkpoint_dir}_task_{i}' for i in range(num_tasks)]
+    for d in checkpoint_dirs:
+        os.makedirs(d, exist_ok=True)
+    checkpoint_prefixes = [os.path.join(d, my_config.general_config["prefix"]) for d in checkpoint_dirs]
     checkpoint = tf.train.Checkpoint(optimizer=optimizer,
                                      model=our_model)
     current_time = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")

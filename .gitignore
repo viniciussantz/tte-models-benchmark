@@ -5,6 +5,7 @@ scripts/compare_keys.py
 scripts/stream_pandas_pickle.py
 scripts/test_stream_pandas_pickle.py
 scripts/README.md
+scripts/pipeline/download_harbin_osm.py
 reports/
 
 .agents/

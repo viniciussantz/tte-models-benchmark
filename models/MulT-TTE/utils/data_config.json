@@ -1,25 +1,62 @@
 {
   "chengdu_MulT_TTE": {
-    "data_dir": "data/chengdu",
+    "data_dir": "../../datasets/ready/Chengdu/MulT-TTE",
     "batch_size": 48,
     "collate_fn": "MulT_TTE_collate_func",
-    "time_mean": 805.2721966089857,
-    "time_std": 495.80028550412226,
+    "time_mean": 858.2256678422272,
+    "time_std": 491.8190904486043,
     "edges": 27290,
-    "edges_dir": "data/chengdu/network-chengdu/chengdu_edges_new_simplify.pkl",
-    "nodes_dir": "data/chengdu/network-chengdu/chengdu_nodes_new.pkl",
-    "gps_range": [30.5930, 103.9746, 30.75, 104.167]
+    "edges_dir": "../../datasets/ready/Chengdu/MulT-TTE/network/edges.pkl",
+    "nodes_dir": "../../datasets/ready/Chengdu/MulT-TTE/network/nodes.pkl",
+    "gps_range": [30.5930, 103.9746, 30.7500, 104.1670],
+    "scaler1_mean": [175.99937641399205, 9848.001986069288],
+    "scaler1_scale": [156.88390759402125, 8439.082352861666],
+    "scaler2_mean": [104.08095997043736, 30.67515597055383, 104.08095526434579, 30.675144439511435],
+    "scaler2_scale": [0.02232293910053565, 0.018064632438227403, 0.02231658257291945, 0.018070988140424096]
+  },
+  "xian_MulT_TTE": {
+    "data_dir": "../../datasets/ready/Xian/MulT-TTE",
+    "batch_size": 48,
+    "collate_fn": "MulT_TTE_collate_func",
+    "time_mean": 471.00967210030353,
+    "time_std": 158.02995150511202,
+    "edges": 4996,
+    "edges_dir": "../../datasets/ready/Xian/MulT-TTE/network/edges.pkl",
+    "nodes_dir": "../../datasets/ready/Xian/MulT-TTE/network/nodes.pkl",
+    "gps_range": [34.1950, 108.9050, 34.2850, 109.0100],
+    "scaler1_mean": [191.69155185344056, 1914.7442672977804],
+    "scaler1_scale": [202.2676635408648, 1735.5235802377958],
+    "scaler2_mean": [108.95639137935862, 34.24717284805636, 108.95642707157762, 34.24719916456408],
+    "scaler2_scale": [0.021627716635737405, 0.018078477123025766, 0.021622581261089707, 0.018063371294424535]
   },
   "porto_MulT_TTE": {
-    "data_dir": "data/porto",
+    "data_dir": "../../datasets/ready/Porto/MulT-TTE",
     "batch_size": 48,
     "collate_fn": "MulT_TTE_collate_func",
-    "time_mean": 638.7367947002926,
-    "time_std": 320.2971819500909,
+    "time_mean": 672.8619158504317,
+    "time_std": 420.6376894346187,
     "edges": 26529,
-    "edges_dir": "data/porto/network-porto/porto_edges_new_simplify.pkl",
-    "nodes_dir": "data/porto/network-porto/porto_nodes_new.pkl",
-    "gps_range": [41.12, -8.71690, 41.22, -8.56924]
+    "edges_dir": "../../datasets/ready/Porto/MulT-TTE/network/edges.pkl",
+    "nodes_dir": "../../datasets/ready/Porto/MulT-TTE/network/nodes.pkl",
+    "gps_range": [41.1200, -8.7169, 41.2200, -8.5692],
+    "scaler1_mean": [106.18717800017953, 3433.3513858679853],
+    "scaler1_scale": [131.40519610955704, 3505.8377544716627],
+    "scaler2_mean": [-8.621127842673351, 41.160067594746536, -8.621150110779606, 41.160108720563805],
+    "scaler2_scale": [0.02542342482291859, 0.012767112827471522, 0.025466794316609122, 0.012820724998824124]
+  },
+  "harbin_MulT_TTE": {
+    "data_dir": "../../datasets/ready/Harbin/MulT-TTE",
+    "batch_size": 48,
+    "collate_fn": "MulT_TTE_collate_func",
+    "time_mean": 1479.2013980985046,
+    "time_std": 1261.6525216464202,
+    "edges": 43622,
+    "edges_dir": "../../datasets/ready/Harbin/MulT-TTE/network/edges.pkl",
+    "nodes_dir": "../../datasets/ready/Harbin/MulT-TTE/network/nodes.pkl",
+    "gps_range": [45.6400, 126.4900, 45.8500, 126.7900],
+    "scaler1_mean": [148.80280450367061, 9192.221176514893],
+    "scaler1_scale": [189.90364140917615, 9132.152653154628],
+    "scaler2_mean": [126.63699921627028, 45.74452744941963, 126.6369997109715, 45.74452815308253],
+    "scaler2_scale": [0.040476287716771094, 0.025570808198262598, 0.040474692257569396, 0.02557011658206098]
   }
-
 }

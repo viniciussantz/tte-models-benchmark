@@ -66,8 +66,7 @@ def load_true_durations(train_csv_path):
     true_durations = {}
     with open(train_csv_path, 'r') as f:
         reader = csv.DictReader(f)
-        for row in reader:    return true_durations
-
+        for row in reader:
             polyline = json.loads(row['POLYLINE'])
             duration = (len(polyline) - 1) * 15.0
             true_durations[row['TRIP_ID']] = duration

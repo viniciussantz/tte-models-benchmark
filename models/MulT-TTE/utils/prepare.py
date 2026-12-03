@@ -56,16 +56,16 @@ def MulT_TTE_collate_func(data, args, info_all):
     con_links[:, 1:3] = scaler.transform(con_links[:, 1:3])
     con_links[:, 6:10] = scaler2.transform(con_links[:, 6:10])
     padded[mask] = con_links
-    rawlinks = np.full(mask.shape, fill_value=args.data_config['edges'] + 1, dtype=np.int16)
+    rawlinks = np.full(mask.shape, fill_value=args.data_config['edges'] + 1, dtype=np.int32)
     rawlinks[mask] = np.concatenate(linkids)
 
     def random_mask(tokens: np.array, rate: float):
         replaces = np.where(np.random.random(len(tokens)) <= rate)[0]
-        labels = np.full(len(tokens),dtype=np.int16, fill_value=-100)
+        labels = np.full(len(tokens), dtype=np.int32, fill_value=-100)
         tokens = tokens.copy()
 
         labels[replaces] = tokens[replaces]
-        tokens[replaces] = np.asarray([args.data_config['edges'] + 1] * len(replaces))   # 此处直接赋值会改变dataset原始值，应该考虑采用深拷贝复制一份新数组再更改
+        tokens[replaces] = np.asarray([args.data_config['edges'] + 1] * len(replaces))
         return labels, tokens
 
 
@@ -75,10 +75,10 @@ def MulT_TTE_collate_func(data, args, info_all):
         tmp1, tmp2 = random_mask(k, rate=args.mask_rate)
         mask_label_tmp.append(tmp1)
         sub_input_tmp.append(tmp2)
-    mask_label = np.full(mask.shape, dtype=np.int16, fill_value=-100)
+    mask_label = np.full(mask.shape, dtype=np.int32, fill_value=-100)
     mask_label[mask] = np.concatenate(mask_label_tmp)
 
-    linkindex = np.full(mask.shape, fill_value=args.data_config['edges'] + 1, dtype=np.int16)
+    linkindex = np.full(mask.shape, fill_value=args.data_config['edges'] + 1, dtype=np.int32)
     linkindex[mask] = np.concatenate(sub_input_tmp)
     mask_encoder = np.zeros(mask.shape, dtype=np.int16)
     mask_encoder[mask] = np.concatenate([[1]*k for k in lens])
@@ -135,7 +135,16 @@ def load_datadoct_pre(args):
     with open(os.path.join(args.absPath,args.data_config['nodes_dir']), 'rb') as f:
         nodeinfo = pickle.load(f)
 
-    if "porto" in args.dataset:
+    if "scaler1_mean" in args.data_config and "scaler2_mean" in args.data_config:
+        scaler = StandardScaler()
+        scaler.fit([[0, 0]])
+        scaler.mean_ = np.asarray(args.data_config["scaler1_mean"], dtype=np.float64)
+        scaler.scale_ = np.asarray(args.data_config["scaler1_scale"], dtype=np.float64)
+        scaler2 = StandardScaler()
+        scaler2.fit([[0, 0, 0, 0]])
+        scaler2.mean_ = np.asarray(args.data_config["scaler2_mean"], dtype=np.float64)
+        scaler2.scale_ = np.asarray(args.data_config["scaler2_scale"], dtype=np.float64)
+    elif "porto" in args.dataset:
         scaler = StandardScaler()
         scaler.fit([[0, 0]])
         scaler.mean_ = [107.497195, 3010.37456]
@@ -154,7 +163,7 @@ def load_datadoct_pre(args):
         scaler2.mean_ = [104.06379941,  30.65844312, 104.06381633,  30.65845601]
         scaler2.scale_ = [0.03480474, 0.02717924, 0.03484908, 0.02719959]
     else:
-        ValueError("Wrong Dataset Name")
+        raise ValueError("Wrong Dataset Name or missing scaler1_mean/scaler2_mean in data_config.json")
 
     info_all = [edgeinfo, nodeinfo, scaler, scaler2]
 
@@ -198,6 +207,7 @@ def create_model(args):
         model_config = json.load(file)[args.model]
     args.model_config = model_config
     model_config['pad_token_id'] = args.data_config['edges'] + 1
+    model_config['vocab_size'] = max(27300, args.data_config['edges'] + 5)
     if "MulT_TTE" in args.model:
         return MulT_TTE(**model_config)
 

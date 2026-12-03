@@ -95,14 +95,14 @@ def train(dataloader, optimizer, num_iterations, ProbETA, timeDis, batch_size, B
         crps_out = crps_metric.gaussian_crps().squeeze(-1)
         
         # Update total metrics
-        batch_size = data.trips.shape[0]
-        total_loss += loss.item() * batch_size
-        total_mse += F.mse_loss(ETA_sample, times).item() * batch_size
-        total_l1 += F.l1_loss(ETA_sample, times).item() * batch_size
-        total_rmse += np.sqrt(max(F.mse_loss(ETA_sample, times).item(), 1e-6)) * batch_size
-        total_mape += torch.mean(torch.abs(ETA_sample - times) / (times + 1e-6)).item() * batch_size
+        cur_bs = data.trips.shape[0]
+        total_loss += loss.item() * cur_bs
+        total_mse += F.mse_loss(ETA_sample, times).item() * cur_bs
+        total_l1 += F.l1_loss(ETA_sample, times).item() * cur_bs
+        total_rmse += np.sqrt(max(F.mse_loss(ETA_sample, times).item(), 1e-6)) * cur_bs
+        total_mape += torch.mean(torch.abs(ETA_sample - times) / (times + 1e-6)).item() * cur_bs
         total_crps += torch.sum(crps_out).item()
-        total_counter += batch_size
+        total_counter += cur_bs
         
         # Process original data subset
         first_positions = torch.tensor(mark_original_data(Id), dtype=torch.long)

@@ -52,21 +52,9 @@ class MyDifferDataset:
         lats = dataset["lats"]
         lngs = dataset["lngs"]
         labels = dataset["labels"]
-        lats_differ = []
-        lngs_differ = []
         # calculate differs
-        for lat in lats:
-            l1 = lat[:-1]
-            l2 = lat[1:]
-            l_differ = [abs(l1[i] - l2[i]) for i in range(len(l1))]
-            lats_differ.append(l_differ)
-        for lng in lngs:
-            l1 = lng[:-1]
-            l2 = lng[1:]
-            l_differ = [abs(l1[i] - l2[i]) for i in range(len(l1))]
-            lngs_differ.append(l_differ)
-        lats = lats_differ
-        lngs = lngs_differ
+        lats = [np.abs(np.diff(np.asarray(lat, dtype=np.float32))) for lat in lats]
+        lngs = [np.abs(np.diff(np.asarray(lng, dtype=np.float32))) for lng in lngs]
 
         # cut to fit batch_size
         self.lats = lats[:len(lats) - (len(lats) % batch_size)]
@@ -112,23 +100,11 @@ class MyDifferDatasetWithEmbedding:
         labels = dataset["labels"]
         timeIDs = dataset["timeIDs"]
         weekIDs = dataset["weekIDs"]
-        lats_differ = []
-        lngs_differ = []
         # calculate differs
-        for lat in lats:
-            l1 = lat[:-1]
-            l2 = lat[1:]
-            l_differ = [abs(l1[i] - l2[i]) for i in range(len(l1))]
-            lats_differ.append(l_differ)
-        for lng in lngs:
-            l1 = lng[:-1]
-            l2 = lng[1:]
-            l_differ = [abs(l1[i] - l2[i]) for i in range(len(l1))]
-            lngs_differ.append(l_differ)
-        lats = lats_differ
-        lngs = lngs_differ
-        timeIDs = [x[1:] for x in timeIDs]
-        weekIDs = [x[1:] for x in weekIDs]
+        lats = [np.abs(np.diff(np.asarray(lat, dtype=np.float32))) for lat in lats]
+        lngs = [np.abs(np.diff(np.asarray(lng, dtype=np.float32))) for lng in lngs]
+        timeIDs = [np.asarray(x[1:], dtype=np.float32) for x in timeIDs]
+        weekIDs = [np.asarray(x[1:], dtype=np.float32) for x in weekIDs]
         # cut to fit batch_size
         self.lats = lats[:len(lats) - (len(lats) % batch_size)]
         self.lngs = lngs[:len(lngs) - (len(lngs) % batch_size)]

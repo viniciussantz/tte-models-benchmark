@@ -28,10 +28,13 @@ class StandardScaler:
 
     def transform(self, data, dataset_idx, data_type):
         if isinstance(data[0], list):
-            return [(np.array(d) - self.means[data_type][dataset_idx]) / self.stds[data_type][dataset_idx] for d in
-                    data]
+            m = np.float32(self.means[data_type][dataset_idx])
+            s = np.float32(self.stds[data_type][dataset_idx])
+            return [(np.asarray(d, dtype=np.float32) - m) / s for d in data]
         else:
-            return (data - self.means[data_type][dataset_idx]) / self.stds[data_type][dataset_idx]
+            return (np.asarray(data, dtype=np.float32) - np.float32(self.means[data_type][dataset_idx])) / np.float32(
+                self.stds[data_type][dataset_idx]
+            )
 
     # @tf.function(experimental_relax_shapes=True)
     def inverse_transform(self, data, dataset_idx, data_type):
@@ -56,80 +59,28 @@ class MyDataLoader:
         self.train_lens = [len(datasets["train"][k]["labels"]) for k in datasets["train"].keys()]
         self.val_lens = [len(datasets["val"][k]["labels"]) for k in datasets["val"].keys()]
         self.test_lens = [len(datasets["test"][k]["labels"]) for k in datasets["test"].keys()]
-        # make our dataset
-        chengdu_train_dataset = getattr(sys.modules["datasets"], my_config.model_config["dataset"])(
-            datasets["train"][0], int(my_config.general_config["batch_size"]))
-        chengdu_val_dataset = getattr(sys.modules["datasets"], my_config.model_config["dataset"])(datasets["val"][0],
-                                                                                                  int(
-                                                                                                      my_config.general_config[
-                                                                                                          "batch_size"]))
-        chengdu_test_dataset = getattr(sys.modules["datasets"], my_config.model_config["dataset"])(datasets["test"][0],
-                                                                                                   int(
-                                                                                                       my_config.general_config[
-                                                                                                           "batch_size"]))
-        porto_train_dataset = getattr(sys.modules["datasets"], my_config.model_config["dataset"])(datasets["train"][0],
-                                                                                                  int(
-                                                                                                      my_config.general_config[
-                                                                                                          "batch_size"]))
-        porto_val_dataset = getattr(sys.modules["datasets"], my_config.model_config["dataset"])(datasets["val"][0], int(
-            my_config.general_config["batch_size"]))
-        porto_test_dataset = getattr(sys.modules["datasets"], my_config.model_config["dataset"])(datasets["test"][0],
-                                                                                                 int(
-                                                                                                     my_config.general_config[
-                                                                                                         "batch_size"]))
-        # make tf datasets
-        # chengdu_test_dataset, chengdu_train_dataset, chengdu_val_dataset, porto_test_dataset, porto_train_dataset, porto_val_dataset = self.make_tf_datasets()
-        # Add to list
-        self.train_datasets = []
-        self.val_datasets = []
-        self.test_datasets = []
-        self.train_datasets.append(chengdu_train_dataset)
-        self.train_datasets.append(porto_train_dataset)
-        self.val_datasets.append(chengdu_val_dataset)
-        self.val_datasets.append(porto_val_dataset)
-        self.test_datasets.append(chengdu_test_dataset)
-        self.test_datasets.append(porto_test_dataset)
-        # shuffle and make batches
-        self.train_datasets = list(
-            map(
-                lambda x: (
-                    x[0],
-                    x[1]),
-                enumerate(self.train_datasets)
-            )
-        )
-        self.val_datasets = list(
-            map(
-                lambda x: (
-                    x[0],
-                    x[1]),
-                enumerate(self.val_datasets)
-            )
-        )
-        self.test_datasets = list(
-            map(
-                lambda x: (
-                    x[0],
-                    x[1]),
-                enumerate(self.test_datasets)
-            )
-        )
+        bs = int(my_config.general_config["batch_size"])
+        ds_cls = getattr(sys.modules["datasets"], my_config.model_config["dataset"])
+        self.train_datasets = [(i, ds_cls(datasets["train"].pop(i), bs)) for i in range(len(train_files))]
+        self.val_datasets = [(i, ds_cls(datasets["val"].pop(i), bs)) for i in range(len(val_files))]
+        self.test_datasets = [(i, ds_cls(datasets["test"].pop(i), bs)) for i in range(len(test_files))]
         print("Loading data finished.")
 
     def load_regular_files(self, datasets, test_files, train_files, val_files):
-        # filter those uncommon range data
         filter_range = [
             (14, 141), (18, 81)
         ]
+        use_filter = str(my_config.model_config.get("use_filter_range", "true")).lower() != "false"
         for idx in range(len(train_files)):
             datasets["train"][idx] = {}
             train_lats = np.load(f"{train_files[idx]}-lats.npy", allow_pickle=True)
             train_lngs = np.load(f"{train_files[idx]}-lngs.npy", allow_pickle=True)
             train_labels = np.load(f"{train_files[idx]}-labels.npy", allow_pickle=True)
-            train_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in train_lats]
-            train_lats = train_lats[train_length_mask]
-            train_lngs = train_lngs[train_length_mask]
-            train_labels = train_labels[train_length_mask]
+            if use_filter and idx < len(filter_range):
+                train_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in train_lats]
+                train_lats = train_lats[train_length_mask]
+                train_lngs = train_lngs[train_length_mask]
+                train_labels = train_labels[train_length_mask]
             datasets["train"][idx]["lats"] = self.scaler.transform(
                 train_lats
                 , idx,
@@ -145,10 +96,11 @@ class MyDataLoader:
             val_lats = np.load(f"{val_files[idx]}-lats.npy", allow_pickle=True)
             val_lngs = np.load(f"{val_files[idx]}-lngs.npy", allow_pickle=True)
             val_labels = np.load(f"{val_files[idx]}-labels.npy", allow_pickle=True)
-            val_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in val_lats]
-            val_lats = val_lats[val_length_mask]
-            val_lngs = val_lngs[val_length_mask]
-            val_labels = val_labels[val_length_mask]
+            if use_filter and idx < len(filter_range):
+                val_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in val_lats]
+                val_lats = val_lats[val_length_mask]
+                val_lngs = val_lngs[val_length_mask]
+                val_labels = val_labels[val_length_mask]
             datasets["val"][idx]["lats"] = self.scaler.transform(
                 val_lats, idx, "lat")
             datasets["val"][idx]["lngs"] = self.scaler.transform(
@@ -160,10 +112,11 @@ class MyDataLoader:
             test_lats = np.load(f"{test_files[idx]}-lats.npy", allow_pickle=True)
             test_lngs = np.load(f"{test_files[idx]}-lngs.npy", allow_pickle=True)
             test_labels = np.load(f"{test_files[idx]}-labels.npy", allow_pickle=True)
-            test_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in test_lats]
-            test_lats = test_lats[test_length_mask]
-            test_lngs = test_lngs[test_length_mask]
-            test_labels = test_labels[test_length_mask]
+            if use_filter and idx < len(filter_range):
+                test_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in test_lats]
+                test_lats = test_lats[test_length_mask]
+                test_lngs = test_lngs[test_length_mask]
+                test_labels = test_labels[test_length_mask]
             datasets["test"][idx]["lats"] = self.scaler.transform(
                 test_lats, idx,
                 "lat")
@@ -258,17 +211,19 @@ class MyAdvancedDataLoader:
         filter_range = [
             (14, 141), (18, 81)
         ]
+        use_filter = str(my_config.model_config.get("use_filter_range", "true")).lower() != "false"
         for idx in range(len(train_files)):
             datasets["train"][idx] = {}
             train_lats = np.load(f"{train_files[idx]}-lats.npy", allow_pickle=True)
             train_lngs = np.load(f"{train_files[idx]}-lngs.npy", allow_pickle=True)
             train_dis = np.load(f"{train_files[idx]}-dis.npy", allow_pickle=True)
             train_labels = np.load(f"{train_files[idx]}-labels.npy", allow_pickle=True)
-            train_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in train_lats]
-            train_lats = train_lats[train_length_mask]
-            train_lngs = train_lngs[train_length_mask]
-            train_dis = train_dis[train_length_mask]
-            train_labels = train_labels[train_length_mask]
+            if use_filter and idx < len(filter_range):
+                train_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in train_lats]
+                train_lats = train_lats[train_length_mask]
+                train_lngs = train_lngs[train_length_mask]
+                train_dis = train_dis[train_length_mask]
+                train_labels = train_labels[train_length_mask]
             datasets["train"][idx]["lats"] = self.scaler.transform(
                 train_lats
                 , idx,
@@ -289,11 +244,12 @@ class MyAdvancedDataLoader:
             val_lngs = np.load(f"{val_files[idx]}-lngs.npy", allow_pickle=True)
             val_dis = np.load(f"{val_files[idx]}-dis.npy", allow_pickle=True)
             val_labels = np.load(f"{val_files[idx]}-labels.npy", allow_pickle=True)
-            val_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in val_lats]
-            val_lats = val_lats[val_length_mask]
-            val_lngs = val_lngs[val_length_mask]
-            val_dis = val_dis[val_length_mask]
-            val_labels = val_labels[val_length_mask]
+            if use_filter and idx < len(filter_range):
+                val_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in val_lats]
+                val_lats = val_lats[val_length_mask]
+                val_lngs = val_lngs[val_length_mask]
+                val_dis = val_dis[val_length_mask]
+                val_labels = val_labels[val_length_mask]
             datasets["val"][idx]["lats"] = self.scaler.transform(
                 val_lats, idx, "lat")
             datasets["val"][idx]["lngs"] = self.scaler.transform(
@@ -308,11 +264,12 @@ class MyAdvancedDataLoader:
             test_lngs = np.load(f"{test_files[idx]}-lngs.npy", allow_pickle=True)
             test_dis = np.load(f"{test_files[idx]}-dis.npy", allow_pickle=True)
             test_labels = np.load(f"{test_files[idx]}-labels.npy", allow_pickle=True)
-            test_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in test_lats]
-            test_lats = test_lats[test_length_mask]
-            test_lngs = test_lngs[test_length_mask]
-            test_dis = test_dis[test_length_mask]
-            test_labels = test_labels[test_length_mask]
+            if use_filter and idx < len(filter_range):
+                test_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in test_lats]
+                test_lats = test_lats[test_length_mask]
+                test_lngs = test_lngs[test_length_mask]
+                test_dis = test_dis[test_length_mask]
+                test_labels = test_labels[test_length_mask]
             datasets["test"][idx]["lats"] = self.scaler.transform(
                 test_lats, idx,
                 "lat")
@@ -345,71 +302,18 @@ class MyDataLoaderWithEmbedding:
         self.train_lens = [len(datasets["train"][k]["labels"]) for k in datasets["train"].keys()]
         self.val_lens = [len(datasets["val"][k]["labels"]) for k in datasets["val"].keys()]
         self.test_lens = [len(datasets["test"][k]["labels"]) for k in datasets["test"].keys()]
-        # make our dataset
-        chengdu_train_dataset = getattr(sys.modules["datasets"], my_config.model_config["dataset"])(
-            datasets["train"][0], int(my_config.general_config["batch_size"]))
-        chengdu_val_dataset = getattr(sys.modules["datasets"], my_config.model_config["dataset"])(datasets["val"][0],
-                                                                                                  int(
-                                                                                                      my_config.general_config[
-                                                                                                          "batch_size"]))
-        chengdu_test_dataset = getattr(sys.modules["datasets"], my_config.model_config["dataset"])(datasets["test"][0],
-                                                                                                   int(
-                                                                                                       my_config.general_config[
-                                                                                                           "batch_size"]))
-        porto_train_dataset = getattr(sys.modules["datasets"], my_config.model_config["dataset"])(datasets["train"][0],
-                                                                                                  int(
-                                                                                                      my_config.general_config[
-                                                                                                          "batch_size"]))
-        porto_val_dataset = getattr(sys.modules["datasets"], my_config.model_config["dataset"])(datasets["val"][0], int(
-            my_config.general_config["batch_size"]))
-        porto_test_dataset = getattr(sys.modules["datasets"], my_config.model_config["dataset"])(datasets["test"][0],
-                                                                                                 int(
-                                                                                                     my_config.general_config[
-                                                                                                         "batch_size"]))
-        # make tf datasets
-        # chengdu_test_dataset, chengdu_train_dataset, chengdu_val_dataset, porto_test_dataset, porto_train_dataset, porto_val_dataset = self.make_tf_datasets()
-        # Add to list
-        self.train_datasets = []
-        self.val_datasets = []
-        self.test_datasets = []
-        self.train_datasets.append(chengdu_train_dataset)
-        self.train_datasets.append(porto_train_dataset)
-        self.val_datasets.append(chengdu_val_dataset)
-        self.val_datasets.append(porto_val_dataset)
-        self.test_datasets.append(chengdu_test_dataset)
-        self.test_datasets.append(porto_test_dataset)
-        # shuffle and make batches
-        self.train_datasets = list(
-            map(
-                lambda x: (
-                    x[0],
-                    x[1]),
-                enumerate(self.train_datasets)
-            )
-        )
-        self.val_datasets = list(
-            map(
-                lambda x: (
-                    x[0],
-                    x[1]),
-                enumerate(self.val_datasets)
-            )
-        )
-        self.test_datasets = list(
-            map(
-                lambda x: (
-                    x[0],
-                    x[1]),
-                enumerate(self.test_datasets)
-            )
-        )
+        bs = int(my_config.general_config["batch_size"])
+        ds_cls = getattr(sys.modules["datasets"], my_config.model_config["dataset"])
+        self.train_datasets = [(i, ds_cls(datasets["train"].pop(i), bs)) for i in range(len(train_files))]
+        self.val_datasets = [(i, ds_cls(datasets["val"].pop(i), bs)) for i in range(len(val_files))]
+        self.test_datasets = [(i, ds_cls(datasets["test"].pop(i), bs)) for i in range(len(test_files))]
         print("Loading data finished.")
 
     def load_regular_files(self, datasets, test_files, train_files, val_files):
-        # filter those uncommon range data
         filter_range = [
             (14, 141), (18, 81)
         ]
+        use_filter = str(my_config.model_config.get("use_filter_range", "true")).lower() != "false"
         for idx in range(len(train_files)):
             datasets["train"][idx] = {}
             train_lats = np.load(f"{train_files[idx]}-lats.npy", allow_pickle=True)
@@ -417,12 +321,13 @@ class MyDataLoaderWithEmbedding:
             train_timeIDs = np.load(f"{train_files[idx]}-timeID.npy", allow_pickle=True)
             train_weekIDs = np.load(f"{train_files[idx]}-weekID.npy", allow_pickle=True)
             train_labels = np.load(f"{train_files[idx]}-labels.npy", allow_pickle=True)
-            train_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in train_lats]
-            train_lats = train_lats[train_length_mask]
-            train_lngs = train_lngs[train_length_mask]
-            train_timeIDs = train_timeIDs[train_length_mask]
-            train_weekIDs = train_weekIDs[train_length_mask]
-            train_labels = train_labels[train_length_mask]
+            if use_filter and idx < len(filter_range):
+                train_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in train_lats]
+                train_lats = train_lats[train_length_mask]
+                train_lngs = train_lngs[train_length_mask]
+                train_timeIDs = train_timeIDs[train_length_mask]
+                train_weekIDs = train_weekIDs[train_length_mask]
+                train_labels = train_labels[train_length_mask]
             datasets["train"][idx]["lats"] = self.scaler.transform(
                 train_lats
                 , idx,
@@ -442,12 +347,13 @@ class MyDataLoaderWithEmbedding:
             val_labels = np.load(f"{val_files[idx]}-labels.npy", allow_pickle=True)
             val_timeIDs = np.load(f"{val_files[idx]}-timeID.npy", allow_pickle=True)
             val_weekIDs = np.load(f"{val_files[idx]}-weekID.npy", allow_pickle=True)
-            val_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in val_lats]
-            val_lats = val_lats[val_length_mask]
-            val_lngs = val_lngs[val_length_mask]
-            val_timeIDs = val_timeIDs[val_length_mask]
-            val_weekIDs = val_weekIDs[val_length_mask]
-            val_labels = val_labels[val_length_mask]
+            if use_filter and idx < len(filter_range):
+                val_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in val_lats]
+                val_lats = val_lats[val_length_mask]
+                val_lngs = val_lngs[val_length_mask]
+                val_timeIDs = val_timeIDs[val_length_mask]
+                val_weekIDs = val_weekIDs[val_length_mask]
+                val_labels = val_labels[val_length_mask]
             datasets["val"][idx]["lats"] = self.scaler.transform(
                 val_lats, idx, "lat")
             datasets["val"][idx]["lngs"] = self.scaler.transform(
@@ -463,12 +369,13 @@ class MyDataLoaderWithEmbedding:
             test_labels = np.load(f"{test_files[idx]}-labels.npy", allow_pickle=True)
             test_timeIDs = np.load(f"{test_files[idx]}-timeID.npy", allow_pickle=True)
             test_weekIDs = np.load(f"{test_files[idx]}-weekID.npy", allow_pickle=True)
-            test_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in test_lats]
-            test_lats = test_lats[test_length_mask]
-            test_lngs = test_lngs[test_length_mask]
-            test_timeIDs = test_timeIDs[test_length_mask]
-            test_weekIDs = test_weekIDs[test_length_mask]
-            test_labels = test_labels[test_length_mask]
+            if use_filter and idx < len(filter_range):
+                test_length_mask = [filter_range[idx][1] >= len(x) >= filter_range[idx][0] for x in test_lats]
+                test_lats = test_lats[test_length_mask]
+                test_lngs = test_lngs[test_length_mask]
+                test_timeIDs = test_timeIDs[test_length_mask]
+                test_weekIDs = test_weekIDs[test_length_mask]
+                test_labels = test_labels[test_length_mask]
             datasets["test"][idx]["lats"] = self.scaler.transform(
                 test_lats, idx,
                 "lat")

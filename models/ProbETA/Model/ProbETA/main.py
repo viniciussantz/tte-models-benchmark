@@ -27,10 +27,17 @@ parser.add_argument('--num_epochs', type=int, default=1, help='Total number of t
 parser.add_argument('--min_gploss', type=float, default=1e9, help='Minimum Gaussian Process loss')
 parser.add_argument('--min_mae', type=float, default=1e9, help='Minimum Mean Absolute Error (MAE)')
 parser.add_argument('--gp_pro', type=float, default=1e9, help='GP loss tracking')
+parser.add_argument('--patience', type=int, default=5, help='LR decay patience')
+parser.add_argument('--save_path', type=str, default='ProbETA_best.pth', help='Best model checkpoint path')
+parser.add_argument('--device', type=str, default='cuda:0', help='Computation device')
 args = parser.parse_args()
 
 # Configure the computing device (use GPU if available, otherwise fallback to CPU)
-device = torch.device("cuda:1" if torch.cuda.is_available() else "cpu")
+if torch.cuda.is_available() and 'cuda' in args.device:
+    dev_idx = int(args.device.split(':')[1]) if ':' in args.device else 0
+    device = torch.device(args.device if dev_idx < torch.cuda.device_count() else "cuda:0")
+else:
+    device = torch.device("cpu")
 print('Device:', device)
 
 
@@ -39,14 +46,17 @@ dataloader, train_slot_size, test_slot_size = load_data(args.enable_time_dis, ar
 
 ProbETA = ProbE(args.num_roads, args.latent_embedding_dim, device).to(device)
 criterion = nn.MSELoss()
-optimizer = torch.optim.Adam(ProbETA.parameters(), lr=args.learning_rate, amsgrad=True)#
+optimizer = torch.optim.Adam(ProbETA.parameters(), lr=args.learning_rate, amsgrad=True)
 
 # Compute the number of training and testing iterations
-train_num_iterations = np.ceil(1 + (train_slot_size - args.batch_size) / args.batch_step).astype(int).sum()
-test_num_iterations = np.ceil(1 + (test_slot_size - args.batch_size) / args.batch_step).astype(int).sum()
+train_num_iterations = int(np.maximum(1, np.ceil(1 + (train_slot_size - args.batch_size) / args.batch_step)).sum())
+test_num_iterations = int(np.maximum(1, np.ceil(1 + (test_slot_size - args.batch_size) / args.batch_size)).sum())
 
 tic = time.time()
 print('Total training iterations:', train_num_iterations)
+
+lrc = 0
+lr = args.learning_rate
 
 # Training loop
 for epoch in range(args.num_epochs):
@@ -60,8 +70,7 @@ for epoch in range(args.num_epochs):
     if gploss < args.gp_pro:
         if gploss < args.min_gploss:
             print(f"Saving model: loss {gploss:.4f}")
-            model_name = f'ProbETA_epoch{epoch + 1}_loss{gploss:.4f}.pth'
-            torch.save(ProbETA, model_name)
+            torch.save(ProbETA, args.save_path)
             args.min_gploss = gploss
             args.min_mae = mean_l1
             lrc = 0  # Reset learning rate counter
@@ -80,7 +89,7 @@ print(f"Total Time Passed: {cost / 3600:.2f} hours ({cost:.2f} seconds)")
 # Testing phase
 test_batch_size=64
 Query_E_length=32
-test_num_iterations = int(np.ceil((test_slot_size - test_batch_size) / Query_E_length + 1).sum())
-test_ProbETA = torch.load('ProbETA.pth')
+test_num_iterations = int(np.maximum(1, np.ceil((test_slot_size - test_batch_size) / Query_E_length + 1)).sum())
+test_ProbETA = torch.load(args.save_path, map_location=device, weights_only=False)
 conditional_validate(dataloader, test_num_iterations, test_batch_size, test_ProbETA, Query_E_length)
 

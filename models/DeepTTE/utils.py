@@ -1,3 +1,4 @@
+import os
 import torch
 from torch.autograd import Variable
 
@@ -5,7 +6,15 @@ import json
 
 from math import radians, cos, sin, asin, sqrt
 
-config = json.load(open('./config.json', 'r'))
+_cfg_path = os.environ.get('DEEPTTE_CONFIG', './config.json')
+config = json.load(open(_cfg_path, 'r')) if os.path.exists(_cfg_path) else {}
+
+
+def reload_config(path):
+    global config
+    with open(path, 'r') as f:
+        config = json.load(f)
+    return config
 
 def geo_distance(lon1, lat1, lon2, lat2):
     """

@@ -39,10 +39,12 @@ parser.add_argument('--alpha', type = float)
 
 # log file name
 parser.add_argument('--log_file', type = str)
+parser.add_argument('--config', type = str, default = None)
 
 args = parser.parse_args()
 
-config = json.load(open('./config.json', 'r'))
+cfg_path = args.config or os.environ.get('DEEPTTE_CONFIG', './config.json')
+config = utils.reload_config(cfg_path)
 
 def train(model, elogger, train_set, eval_set):
     # record the experiment setting

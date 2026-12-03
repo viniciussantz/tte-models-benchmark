@@ -26,7 +26,7 @@ def pad_array(a, max_length, PAD=0):
 def pad_arrays(a):
     max_length = max(map(len, a))
     a = [pad_array(a[i], max_length) for i in range(len(a))]
-    a = np.stack(a).astype(np.int)
+    a = np.stack(a).astype(np.int64)
     return torch.LongTensor(a)
 
 #xs = np.array([np.r_[1], np.r_[1, 2, 3], np.r_[2, 1]])
@@ -51,14 +51,18 @@ def multivariate_gaussian_nll_loss(predicted_mean, predicted_covariance, observe
     return -likelihood
 
 def load_data(timeDis,datapath,timeslot,timespan):
-    files = list(filter(lambda x: x.endswith(".h5"), sorted(os.listdir(datapath))))
+    has_split_dirs = os.path.isdir(os.path.join(datapath, "train")) and os.path.isdir(os.path.join(datapath, "test"))
     if timeDis:
         dataloader = DataLoader(datapath,1,timeslot,timespan)
     else:
         dataloader = DataLoader(datapath,1)
         
     print("Loading the data...")
-    dataloader.read_files(files)
+    if has_split_dirs:
+        dataloader.read_split_dirs(datapath)
+    else:
+        files = list(filter(lambda x: x.endswith(".h5"), sorted(os.listdir(datapath))))
+        dataloader.read_files(files)
     train_slot_size = np.array(list(map(lambda s: s.ntrips, dataloader.slotdata_pool_train)))
     test_slot_size = np.array(list(map(lambda s: s.ntrips, dataloader.slotdata_pool_test)))
     print("There are {} training trips in total".format(train_slot_size.sum()))  
@@ -123,7 +127,7 @@ def count_parameters(model):
 
 
 class SlotData():
-    def __init__(self, trips, times, ratios, S, distances,devid=None, maxlen=100):
+    def __init__(self, trips, times, ratios, S, distances,devid=None, maxlen=510):
         """
         trips (n, *): each element is a sequence of road segments
         times (n, ): each element is a travel cost
@@ -243,6 +247,7 @@ class DataLoader():
         self.timeslot=timeslot
         self.timespan=timespan
         self.slotdata_pool_train = []
+        self.slotdata_pool_val = []
         self.slotdata_pool_test = []
         ## `weights[i]` is proportional to the number of trips in `slotdata_pool[i]`
         self.weights = None
@@ -298,27 +303,86 @@ class DataLoader():
                 
                 
                 
-                train_trips=np.array(trips)[index1]
+                trips_arr = np.empty(len(trips), dtype=object)
+                trips_arr[:] = [np.asarray(t, dtype=np.int64) for t in trips]
+
+                train_trips=trips_arr[index1]
                 train_times=np.array(times)[index1]
                 train_ratios=np.array(ratios)[index1]
                 train_distances=np.array(distances)[index1]
                 train_devid=np.array(devid)[index1]
                 
-                test_trips=np.array(trips)[index2]
+                test_trips=trips_arr[index2]
                 test_times=np.array(times)[index2]
                 test_ratios=np.array(ratios)[index2]
                 test_distances=np.array(distances)[index2]
                 test_devid=np.array(devid)[index2]
                 
-                
-                
-                
                 if self.train:
-                    self.slotdata_pool_train.append(SlotData(np.array(train_trips), np.array(train_times), np.array(train_ratios),S,np.array(train_distances),np.array(train_devid))) 
-                    self.slotdata_pool_test.append(SlotData(np.array(test_trips), np.array(test_times), np.array(test_ratios),S,np.array(test_distances),np.array(test_devid))) 
+                    sd_tr = SlotData(train_trips, train_times, train_ratios, S, train_distances, train_devid)
+                    sd_te = SlotData(test_trips, test_times, test_ratios, S, test_distances, test_devid)
                 else:
-                    self.slotdata_pool_train.append(SlotData(np.array(train_trips), np.array(train_times), np.array(train_ratios), S,np.array(train_distances)))
-                    self.slotdata_pool_test.append(SlotData(np.array(test_trips), np.array(test_times), np.array(test_ratios), S,np.array(test_distances)))
+                    sd_tr = SlotData(train_trips, train_times, train_ratios, S, train_distances)
+                    sd_te = SlotData(test_trips, test_times, test_ratios, S, test_distances)
+                if sd_tr.ntrips > 0:
+                    self.slotdata_pool_train.append(sd_tr)
+                if sd_te.ntrips > 0:
+                    self.slotdata_pool_test.append(sd_te)
+
+    def _read_single_split_file(self, fname, target_pool):
+        if self.timeslot != None and self.timespan != None:
+            timeslotstart = self.timeslot
+            timeslotend = self.timeslot + self.timespan
+        else:
+            timeslotstart = 1
+            timeslotend = self.num_slot + 1
+
+        with h5py.File(fname, 'r') as f:
+            for slot in range(timeslotstart, timeslotend):
+                S = np.rot90(f["/{}/S".format(slot)][...]).copy()
+                n = int(f["/{}/ntrips".format(slot)][...])
+                if n == 0:
+                    continue
+                trips = [np.asarray(f["/{}/trip/{}".format(slot, i)][...], dtype=np.int64) for i in range(1, n + 1)]
+                trips_arr = np.empty(len(trips), dtype=object)
+                trips_arr[:] = trips
+                times = np.asarray([f["/{}/time/{}".format(slot, i)][...] for i in range(1, n + 1)], dtype=np.float32)
+                ratios = np.asarray([f["/{}/ratio/{}".format(slot, i)][...] for i in range(1, n + 1)], dtype=np.float32)
+                distances = np.asarray([f["/{}/distance/{}".format(slot, i)][...] for i in range(1, n + 1)], dtype=np.float32)
+                if self.train:
+                    devid = np.asarray([int(f["/{}/devid/{}".format(slot, i)][...]) for i in range(1, n + 1)], dtype=np.int64)
+                    sd = SlotData(trips_arr, times, ratios, S, distances, devid)
+                else:
+                    sd = SlotData(trips_arr, times, ratios, S, distances)
+                if sd.ntrips > 0:
+                    target_pool.append(sd)
+
+    def read_split_dirs(self, datapath):
+        """Read external temporal splits from <datapath>/{train,val,test}/*.h5 without random splitting."""
+        split_pools = [
+            ("train", self.slotdata_pool_train),
+            ("val", self.slotdata_pool_val),
+            ("test", self.slotdata_pool_test),
+        ]
+        for split_name, pool in split_pools:
+            sdir = os.path.join(datapath, split_name)
+            if not os.path.isdir(sdir):
+                continue
+            files = sorted(x for x in os.listdir(sdir) if x.endswith(".h5"))
+            for fname in files:
+                print("Reading {}/{}...".format(split_name, fname))
+                self._read_single_split_file(os.path.join(sdir, fname), pool)
+        self.weights_train = np.array(list(map(lambda s: s.ntrips, self.slotdata_pool_train)))
+        self.weights_train = self.weights_train / np.sum(self.weights_train)
+        self.length_train = len(self.weights_train)
+
+        self.weights_test = np.array(list(map(lambda s: s.ntrips, self.slotdata_pool_test)))
+        self.weights_test = self.weights_test / np.sum(self.weights_test)
+        self.length_test = len(self.weights_test)
+        self.order_train = np.arange(self.length_train)
+        self.order_idx_train = 0
+        self.order_test = np.arange(self.length_test)
+        self.order_idx_test = 0
 
         
         

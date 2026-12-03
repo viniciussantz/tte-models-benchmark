@@ -1,3 +1,4 @@
+import os
 import time
 import utils
 
@@ -10,7 +11,8 @@ import ujson as json
 
 class MySet(Dataset):
     def __init__(self, input_file):
-        self.content = open('./data/' + input_file, 'r').readlines()
+        data_dir = utils.config.get('data_dir', './data')
+        self.content = open(os.path.join(data_dir, input_file), 'r').readlines()
 
         self.content = list(map(lambda x: json.loads(x), self.content))
         self.lengths = list(map(lambda x: len(x['lngs']), self.content))
