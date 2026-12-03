@@ -1,0 +1,13 @@
+# files
+*.pyc
+*.sw*
+*.pkl
+*.npy
+
+#foloders
+logs*/*
+/data*
+/archive*
+/saved_weights*
+/past_experiments
+*.zip
