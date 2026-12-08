@@ -1,3 +1,4 @@
+import functools
 import json
 import os
 import pickle
@@ -129,6 +130,15 @@ def load_datadoct_pre(args):
     abspath = os.path.join(os.path.dirname(__file__), "data_config.json")
     with open(abspath) as file:
         data_config = json.load(file)[args.dataset]
+        if getattr(args, 'data_dir', None):
+            data_config['data_dir'] = args.data_dir
+            net_edges = os.path.join(args.data_dir, 'network', 'edges.pkl')
+            net_nodes = os.path.join(args.data_dir, 'network', 'nodes.pkl')
+            if os.path.exists(net_edges) and os.path.exists(net_nodes):
+                data_config['edges_dir'] = net_edges
+                data_config['nodes_dir'] = net_nodes
+        if getattr(args, 'batch_size', None):
+            data_config['batch_size'] = int(args.batch_size)
         args.data_config = data_config
     with open(os.path.join(args.absPath,args.data_config['edges_dir']), 'rb') as f:
         edgeinfo = pickle.load(f)
@@ -186,18 +196,23 @@ def load_datadict(args):
     else:
         phases = ['train', 'val', 'test']
 
+    collate_impl = globals()[args.data_config['collate_fn']]
+    collate_fn = functools.partial(collate_impl, args=args, info_all=info_all)
+    nw = int(getattr(args, 'num_workers', 0) or 0)
+    dl_kwargs = dict(collate_fn=collate_fn, pin_memory=torch.cuda.is_available(), num_workers=nw)
+    if nw > 0:
+        dl_kwargs['persistent_workers'] = True
+
     for phase in phases:
         tdata = np.load(os.path.join(args.absPath,args.data_config['data_dir'], phase + '.npy'), allow_pickle=True)
         data[phase] = tdata
         print(data[phase].shape)
 
         loader[phase] = DataLoader(Datadict(data[phase]), batch_sampler=BatchSampler(data[phase], args.data_config['batch_size']),
-                                       collate_fn=lambda x: eval(args.data_config['collate_fn'])(x, args, info_all),
-                                       pin_memory=True)
+                                   **dl_kwargs)
 
     loader['test'] = DataLoader(Datadict(data['test']), batch_size=args.data_config['batch_size'],
-                                    collate_fn=lambda x: eval(args.data_config['collate_fn' ])(x, args, info_all),
-                                    shuffle=False, pin_memory=True)
+                                shuffle=False, **dl_kwargs)
     return loader.copy(), StandardScaler2(mean=args.data_config['time_mean'], std=args.data_config['time_std'])
 
 

@@ -23,6 +23,11 @@ if __name__ == '__main__':
     parser.add_argument('-w', '--weight_decay', type=float, help='intput the weight decay of optimization',default=0.00001)
     parser.add_argument('-p', '--patience', type=int, help='intput the max iteration times of early stop',default=10)
     parser.add_argument('-r', '--mask_rate', type=float, help='intput the mask rate of segments in a trajectory', default=0.4)
+    parser.add_argument('--seed', type=int, default=42, help='random seed')
+    parser.add_argument('--save_dir', type=str, default=None, help='override directory to save checkpoints and predictions')
+    parser.add_argument('--data_dir', type=str, default=None, help='override data_dir in data_config.json')
+    parser.add_argument('--batch_size', type=int, default=None, help='override batch_size in data_config.json')
+    parser.add_argument('--num_workers', type=int, default=0, help='DataLoader worker processes')
 
     args = parser.parse_args()
     args.absPath = os.path.dirname(os.path.abspath(__file__))

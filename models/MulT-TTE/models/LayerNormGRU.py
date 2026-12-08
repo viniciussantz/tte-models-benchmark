@@ -94,7 +94,8 @@ class LayerNormGRU(nn.Module):
                 seq_len_mask[i, l:, :] = 0
         seq_len_mask = seq_len_mask.transpose(0, 1)
 
-        indices = (torch.cuda.LongTensor(seq_lens) - 1).unsqueeze(1).unsqueeze(0).unsqueeze(0).repeat(
+        seq_lens_t = torch.as_tensor(seq_lens, dtype=torch.long, device=input.device)
+        indices = (seq_lens_t - 1).unsqueeze(1).unsqueeze(0).unsqueeze(0).repeat(
             [1, self.num_layers, 1, self.hidden_dim])
         h = hx
 
